@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ultimate Magic Handwriting</title>
+<style>
+body,html{margin:0;padding:0;overflow:hidden;background:black;}
+canvas{position:absolute;top:0;left:0;display:block;}
+#controls{
+  position:fixed; top:10px; left:10px; color:white; font-family:sans-serif; z-index:20;
+  background:rgba(0,0,0,0.5); padding:8px; border-radius:8px;
+}
+#controls input,#controls select,#controls button{margin:5px;}
+</style>
+</head>
+<body>
+
+<video class="input_video" style="display:none;"></video>
+<canvas id="canvas"></canvas>
+
+<div id="controls">
+Brush Color: <input type="color" id="color" value="#FFD700"><br>
+Background:
+<select id="bg">
+<option value="stars">Stars</option>
+<option value="moon">Moon</option>
+<option value="lanterns">Lanterns</option>
+</select><br>
+Effects:
+<select id="fx">
+<option value="none">None</option>
+<option value="particles">Particles</option>
+<option value="fire">Fire</option>
+<option value="water">Water</option>
+</select><br>
+Clear: <button id="clear">Clear Strokes</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+<script>
+const video = document.querySelector('.input_video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+// Drawing data
+let paths = [];
+let currentPath = [];
+let brushColor = "#FFD700";
+let bgType = "stars";
+let effectType = "particles";
+
+// UI
+document.getElementById('color').oninput = e => brushColor = e.target.value;
+document.getElementById('bg').onchange = e => bgType = e.target.value;
+document.getElementById('fx').onchange = e => effectType = e.target.value;
+document.getElementById('clear').onclick = ()=>{paths=[]; currentPath=[]; particles=[]; fireParticles=[]; waterParticles=[];};
+
+// Rainbow helper
+let colorIndex = 0;
+function getRainbowColor() { colorIndex=(colorIndex+1)%360; return `hsl(${colorIndex},100%,50%)`;}
+
+// Background
+function drawBackground(){
+  ctx.fillStyle="#000"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  if(bgType==="stars"){ for(let i=0;i<80;i++){ ctx.fillStyle=`rgba(255,255,255,${Math.random()})`; ctx.beginPath(); ctx.arc(Math.random()*canvas.width,Math.random()*canvas.height,Math.random()*2,0,2*Math.PI); ctx.fill(); } }
+  else if(bgType==="moon"){ ctx.fillStyle="rgba(255,255,224,0.05)"; ctx.beginPath(); ctx.arc(canvas.width-150,150,100,0,2*Math.PI); ctx.fill(); }
+  else if(bgType==="lanterns"){ for(let i=0;i<5;i++){ ctx.fillStyle="rgba(255,140,0,0.2)"; ctx.beginPath(); ctx.ellipse(Math.random()*canvas.width,Math.random()*canvas.height,20,50,0,0,2*Math.PI); ctx.fill(); } }
+}
+
+// Draw strokes
+function drawStrokes(){
+  ctx.lineCap="round";
+  for(let path of paths.concat([currentPath])){
+    for(let i=1;i<path.length;i++){
+      const pt=path[i], prev=path[i-1];
+      ctx.strokeStyle=pt.color; ctx.lineWidth=pt.size; ctx.shadowColor=pt.color; ctx.shadowBlur=15;
+      ctx.beginPath(); ctx.moveTo(prev.x,prev.y); ctx.lineTo(pt.x,pt.y); ctx.stroke();
+    }
+  }
+}
+
+// Particle systems
+let particles=[], fireParticles=[], waterParticles=[];
+
+function hexToRgb(hex){ hex=hex.replace('#',''); let bigint=parseInt(hex,16); return {r:(bigint>>16)&255,g:(bigint>>8)&255,b:bigint&255}; }
+
+// Particles
+function addParticles(x,y,color){for(let i=0;i<4;i++){particles.push({x,y,vx:(Math.random()-0.5)*2,vy:(Math.random()-0.5)*2,alpha:1,color,size:Math.random()*3+1});}}
+function updateParticles(){for(let i=particles.length-1;i>=0;i--){let p=particles[i];p.x+=p.vx;p.y+=p.vy;p.alpha-=0.02;if(p.alpha<=0)particles.splice(i,1);}}
+function drawParticles(){for(let p of particles){ctx.fillStyle=`rgba(${p.color.r},${p.color.g},${p.color.b},${p.alpha})`;ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,2*Math.PI);ctx.fill();}}
+
+// Fire
+function addFire(x,y){ fireParticles.push({x,y,size:Math.random()*8+8,vy:-Math.random()*2-1,alpha:1}); }
+function updateFire(){for(let i=fireParticles.length-1;i>=0;i--){let f=fireParticles[i];f.y+=f.vy;f.alpha-=0.02;if(f.alpha<=0)fireParticles.splice(i,1);}}
+function drawFire(){for(let f of fireParticles){let grd=ctx.createRadialGradient(f.x,f.y,0,f.x,f.y,f.size); grd.addColorStop(0,"rgba(255,255,0,"+f.alpha+")"); grd.addColorStop(0.4,"rgba(255,100,0,"+f.alpha+")"); grd.addColorStop(1,"rgba(255,0,0,0)"); ctx.fillStyle=grd; ctx.beginPath(); ctx.arc(f.x,f.y,f.size,0,2*Math.PI); ctx.fill();}}
+
+// Water
+function addWater(x,y){ waterParticles.push({x,y,vy:-Math.random()*1.5-0.5,alpha:1,size:Math.random()*5+3}); }
+function updateWater(){for(let i=waterParticles.length-1;i>=0;i--){let w=waterParticles[i]; w.y+=w.vy; w.alpha-=0.01;if(w.alpha<=0)waterParticles.splice(i,1);}}
+function drawWater(){for(let w of waterParticles){ctx.fillStyle=`rgba(173,216,230,${w.alpha})`; ctx.beginPath(); ctx.arc(w.x,w.y,w.size,0,2*Math.PI); ctx.fill();}}
+
+// Mouse & Touch fallback
+let drawing=false;
+canvas.addEventListener('mousedown',()=>{drawing=true; currentPath=[];});
+canvas.addEventListener('mouseup',()=>{drawing=false; paths.push([...currentPath]);});
+canvas.addEventListener('mousemove',e=>{if(!drawing) return; currentPath.push({x:e.clientX,y:e.clientY,color:getRainbowColor(),size:10});});
+
+canvas.addEventListener('touchstart',()=>{drawing=true; currentPath=[];});
+canvas.addEventListener('touchend',()=>{drawing=false; paths.push([...currentPath]);});
+canvas.addEventListener('touchmove',e=>{e.preventDefault(); if(!drawing)return; const t=e.touches[0]; currentPath.push({x:t.clientX,y:t.clientY,color:getRainbowColor(),size:10});},{passive:false});
+
+// Camera hand tracking
+let cameraAvailable = false;
+async function startCamera(){
+  try{
+    const hands = new Hands({locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+    hands.setOptions({maxNumHands:1,minDetectionConfidence:0.7,minTrackingConfidence:0.7});
+    hands.onResults(results=>{
+      if(results.multiHandLandmarks && results.multiHandLandmarks.length>0){
+        cameraAvailable=true;
+        const lm = results.multiHandLandmarks[0][8];
+        const x=lm.x*canvas.width;
+        const y=lm.y*canvas.height;
+        currentPath.push({x,y,color:brushColor,size:10});
+        const rgb=hexToRgb(brushColor);
+        if(effectType==="particles") addParticles(x,y,rgb);
+        if(effectType==="fire") addFire(x,y);
+        if(effectType==="water") addWater(x,y);
+      } else if(currentPath.length>0){ paths.push([...currentPath]); currentPath=[]; }
+    });
+    const cam = new Camera(video,{onFrame: async()=>{await hands.send({image:video})},width:640,height:480});
+    cam.start();
+  }catch(err){console.warn("Camera not available, using mouse/touch fallback",err);}
+}
+startCamera();
+
+// Animation loop
+function animate(){
+  drawBackground();
+  drawStrokes();
+  if(effectType==="particles"){ updateParticles(); drawParticles(); }
+  if(effectType==="fire"){ updateFire(); drawFire(); }
+  if(effectType==="water"){ updateWater(); drawWater(); }
+  requestAnimationFrame(animate);
+}
+animate();
+
+window.addEventListener('resize',()=>{canvas.width=window.innerWidth; canvas.height=window.innerHeight;});
+
+</script>
+</body>
+</html>
